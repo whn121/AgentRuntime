@@ -18,6 +18,24 @@ C++17 实现的推理任务运行时：在 Reactor 网络底座上构建 Gateway
 > 没有上下文管理；`LlamaClient` 就是一个 OpenAI 兼容的 HTTP 客户端。被问到时按这句话回答，
 > 不要把它说成 Agent 框架。
 
+## 代码来源与自主范围（重要）
+
+本项目的网络底座继承自作者更早的 IM + AI 聊天服务 **EchoNet**，执行层与运行时能力在本项目中重写/新增。
+面试或评审时请以此表为准，不要把这些模块都视为本项目从零实现：
+
+| 模块 | 来源 | 本项目改动 |
+|---|---|---|
+| Reactor / epoll / Channel / EventLoop | EchoNet | 沿用量级不变，补了背压与写侧事件管理 |
+| TCP 连接管理 / Buffer / 线程池 | EchoNet | 新增发送队列、高水位、优雅关闭 |
+| 4 字节长度前缀协议 | EchoNet 骨架 | 新增 RUNTIME_TASK_REQ/RESP/FAILED 等类型 |
+| `RuntimeEngine` / `Scheduler` / `Worker` | **本项目新增** | 有界队列、按客户端轮转、取消传播 |
+| `TaskStore`（事务/幂等/异步落库/索引） | **本项目新增** | TryClaim 状态机、WriterLoop、cache-aside |
+| `CancellationToken` / `cancelByClient` | **本项目新增** | 排队任务取消、在途任务 FORCE 中断 |
+| 故障注入 / 压测脚本 / 实验文档 | **本项目新增** | kill 后端、EMFILE、停服时序 |
+
+**怎么讲**：先说“网络底座来自我之前的项目，这层我没重写”，再说“我在它上面重写了执行层，新增了 X/Y/Z”。
+主动交代边界不会减分，被面试官发现才减分。
+
 ## 项目沿革
 
 网络底座（Reactor / epoll / 连接管理 / 线程池 / 二进制协议 / Redis 服务发现 / 日志 / 指标）来自
