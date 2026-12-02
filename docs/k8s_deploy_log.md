@@ -38,7 +38,7 @@ mirrors:
       - "https://docker.m.daocloud.io"
 ```
 
-**面试说法**：containerd 的镜像拉取走的是节点上的 registries 配置，不是宿主 docker 的 daemon.json——两者是两套。
+**要点**：containerd 的镜像拉取走的是节点上的 registries 配置，不是宿主 docker 的 daemon.json——两者是两套。
 
 ### 坑 2：多副本注册 key 冲突
 
@@ -53,7 +53,7 @@ mirrors:
 key_("services:backend_service:" + Config::instance().bind_host + "-" + std::to_string(port))
 ```
 
-**面试说法**：本地单机跑不出这个 bug，多副本一部署就暴露——"用端口当唯一标识"在容器编排里是错的。
+**要点**：本地单机跑不出这个 bug，多副本一部署就暴露——"用端口当唯一标识"在容器编排里是错的。
 
 ### 坑 3：liveness 探针误杀启动中的容器
 
@@ -65,7 +65,7 @@ Readiness probe failed: dial tcp 10.42.0.9:8001: connect: connection refused
 liveness 探针（TCP 8001）把它当成"死"了，反复重启。
 **修复**：给 liveness 加 `initialDelaySeconds: 60`、`failureThreshold: 5`；更规范的做法是加 `startupProbe`。
 
-**面试说法**：liveness 和 readiness 的语义不同——readiness 失败只是不接流量，liveness 失败会重启容器。
+**要点**：liveness 和 readiness 的语义不同——readiness 失败只是不接流量，liveness 失败会重启容器。
 启动慢的服务必须给 startProbe 或足够的 initialDelay。
 
 ### 坑 4（已修复）：注册 owner key 多副本共享
@@ -89,7 +89,7 @@ liveness 探针（TCP 8001）把它当成"死"了，反复重启。
 
 修完后 **3/3 Running**。
 
-**这条要留着**——面试官问"你部署遇到过什么问题"，这是最好的素材：**一个只有多副本+Pod 重建才会出现的竞争**。
+**这条要留着**——常见疑问是"你部署遇到过什么问题"，这是最好的素材：**一个只有多副本+Pod 重建才会出现的竞争**。
 
 ## 3. 这次部署证明了什么
 
