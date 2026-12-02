@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_set>
 
+#include "Common/ConsistentHash.h"
 #include "Common/TokenBucket.h"
 #include "Gateway/PendingRequest.h"
 #include "Protocol/MyProtocol.h"
@@ -24,7 +25,8 @@ struct GatewayState
         long long last_pong_ms{std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count()}; // 最后收到heartbeat_resp的时间
         bool healthy{true};
-        uint64_t request_count{0}; // 这个后端处理了多少请求
+        uint64_t request_count{0}; // 这个后端处理了多少请求（累计）
+        int inflight{0};           // 当前在途请求数（回包后 -1），用于负载感知路由
     };
 
     // 用于轮询
@@ -111,29 +113,88 @@ struct GatewayState
     // 轮询索引
     std::atomic<size_t> rr_index{0};
 
+    // 客户端粘性路由用的哈希环（按后端地址）
+    runtime::ConsistentHash affinity_ring_{64};
+    size_t affinity_node_count_{0};
+
     // 所有后端的fd (用于区分消息时客户端来的还是后端来的)
     std::unordered_map<int, std::weak_ptr<Connection>> backend_fds;
     std::mutex backend_fds_mutex;
 
-    // 选一个后端 (轮询)
+    // 客户端粘性路由：同一个 clientId 尽量落到同一个后端。
+    //
+    // 为什么需要：后端的幂等状态（TaskStore 的 claim 记录）是"按后端"生效的，
+    // 同一客户端在多个后端之间来回跳，容易在 A 上判 Processing、在 B 上又新开一次。
+    // 粘性路由让重试尽量命中同一后端，降低跨后端重复受理的概率。
+    //
+    // 为什么用一致性哈希：后端增减时只影响相邻一段客户端，不会全量重排。
+    std::shared_ptr<Connection> pick_backend_for_client(uint64_t client_id)
+    {
+        std::lock_guard<std::mutex> lock(backends_mutex);
+        if (backends.size() < 2) return nullptr;   // 单后端无需粘性
+
+        // 后端集合变化时重建环（vnode 数小，重建成本可忽略）
+        if (affinity_node_count_ != backends.size())
+        {
+            affinity_ring_ = runtime::ConsistentHash(64);
+            for (const auto& b : backends) affinity_ring_.AddNode(b.addr);
+            affinity_node_count_ = backends.size();
+        }
+
+        const std::string want = affinity_ring_.Get(std::to_string(client_id));
+        for (auto& b : backends)
+        {
+            if (b.addr == want && b.healthy && b.conn && b.conn->isConnected())
+            {
+                b.request_count++;
+                b.inflight++;
+                return b.conn;
+            }
+        }
+        return nullptr;   // 目标后端不健康 → 调用方回退到 least-inflight
+    }
+
+    // 选一个后端：健康 + 在途请求最少（least-inflight）；并列时按轮询起点取先遇到的
+    //
+    // 为什么不是纯轮询：轮询假设每个请求开销一样。但长 prompt 的请求会占住后端更久，
+    // 纯轮询会把新请求继续压到已经堆积的后端上，p99 被拖长。
+    // least-inflight 是 K8s 里 least_request 策略的简化版：
+    // 用"当前在途数"近似"排队长度"，把新请求给最闲的那个。
     std::shared_ptr<Connection> pick_backend()
     {
         std::lock_guard<std::mutex> lock(backends_mutex);
         if (backends.empty()) return nullptr;
 
-        // 跳过unhealthy, 最多尝试size次
-        size_t n = backends.size();
-        for (size_t i = 0; i < n; ++i)
+        const size_t n = backends.size();
+        size_t best = n;
+        for (size_t k = 0; k < n; ++k)
         {
-            size_t idx = rr_index++ % n;
-            if (backends[idx].healthy && backends[idx].conn && backends[idx].conn->isConnected())
+            const size_t idx = (rr_index + k) % n;
+            const auto& b = backends[idx];
+            if (!b.healthy || !b.conn || !b.conn->isConnected()) continue;
+            if (best == n || b.inflight < backends[best].inflight) best = idx;
+        }
+        if (best == n) return nullptr;   // 全部不健康
+
+        rr_index = (best + 1) % n;       // 下次从它后面开始，天然公平
+        backends[best].request_count++;
+        backends[best].inflight++;
+        return backends[best].conn;
+    }
+
+    // 后端回包（终态）时归还：在途 -1。找不到就忽略，绝不抛。
+    void release_backend(const std::shared_ptr<Connection>& conn)
+    {
+        if (!conn) return;
+        std::lock_guard<std::mutex> lock(backends_mutex);
+        for (auto& b : backends)
+        {
+            if (b.conn == conn)
             {
-                backends[idx].request_count++;
-                return backends[idx].conn;
+                if (b.inflight > 0) b.inflight--;
+                return;
             }
         }
-
-        return nullptr; // 全部不健康
     }
 
     // 全局令牌桶（可选）。nullptr = 关闭。

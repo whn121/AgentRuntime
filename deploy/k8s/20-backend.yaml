@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-backend
+  namespace: agent-runtime
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: agent-backend }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }   # 先起新的再停旧的，不中断
+  template:
+    metadata:
+      labels: { app: agent-backend }
+    spec:
+      containers:
+        - name: backend
+          image: agent-backend:v1
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8001 }]
+          env:
+            # Pod IP 作为注册到 Redis 的地址：Service 有虚拟 IP，但后端需要可直连地址
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: MYSQL_PASSWORD
+              valueFrom: { secretKeyRef: { name: agent-db, key: mysql-password } }
+            - name: QUERY_SECRET
+              valueFrom: { secretKeyRef: { name: agent-db, key: query-secret } }
+          args:
+            - --port=8001
+            - --bind-host=$(POD_IP)
+            - --redis-host=redis.agent-runtime.svc.cluster.local
+            - --redis-port=6379
+            - --mysql-host=mysql.agent-runtime.svc.cluster.local
+            - --mysql-port=3306
+            - --mysql-user=agent
+            - --mysql-password=$(MYSQL_PASSWORD)
+            - --mysql-db=agent_runtime
+            - --query-secret=$(QUERY_SECRET)
+          # 没有 HTTP 健康接口时用 TCP 探针：端口能连上就算活着
+          readinessProbe:
+            tcpSocket: { port: 8001 }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          # 启动时要连 Redis/MySQL 并注册（可能重试），期间端口未监听；
+          # liveness 必须给足宽限，否则会被反复重启（实测踩过这个坑）。
+          livenessProbe:
+            tcpSocket: { port: 8001 }
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 5
+          resources:
+            requests: { cpu: "200m", memory: "128Mi" }   # 调度依据
+            limits:   { cpu: "1",    memory: "512Mi" }   # 防单 Pod 打满节点
+---
+# Headless Service：给探针/调试用，也给未来的直连场景留口
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-backend
+  namespace: agent-runtime
+spec:
+  clusterIP: None
+  selector: { app: agent-backend }
+  ports: [{ port: 8001, targetPort: 8001 }]

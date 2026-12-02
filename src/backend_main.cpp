@@ -1,4 +1,5 @@
 #include "Common/Config.h"
+#include "Common/TraceId.h"
 #include "DB/RedisPool.h"
 #include "DB/MySQLPool.h"
 #include "Runtime/TaskStore.h"
@@ -34,18 +35,30 @@ namespace
     public:
         explicit BackendRegistration(uint16_t port)
             : pool_(Config::instance().redis_host, Config::instance().redis_port, 1),
-            key_("services:backend_service:node-" + std::to_string(port)),
-            owner_key_("backend:owners:node-" + std::to_string(port)),
+            // 注册 key 必须唯一：只用端口的话，K8s 多副本（同端口不同 Pod）会互相覆盖。
+            // 用 bind_host + port 做唯一标识（bind_host 在 K8s 里是 Pod IP）。
+            key_("services:backend_service:" + Config::instance().bind_host + "-" + std::to_string(port)),
+            // owner key 也必须按实例唯一：只用端口会让多副本共享同一个 owner，
+            // 互相判定"被他人占用"而永远注册失败。
+            owner_key_("backend:owners:" + Config::instance().bind_host + "-" + std::to_string(port)),
             address_(Config::instance().bind_host + ":" + std::to_string(port))
         {
-            std::ifstream uuid("/proc/sys/kernel/random/uuid");
-            if (!(uuid >> token_) || token_.empty())
-                throw std::runtime_error("Cannot generate backend registration ownership token");
+            // token 由地址派生：同一 (host,port) 的进程重启后 token 不变，
+            // 避免"自己的旧租约还没过期、被自己当成他人"的伪冲突。
+            token_ = std::to_string(std::hash<std::string>{}(address_));
         }
 
         void start()
         {
-            if (!renew()) throw std::runtime_error("Backend Redis registration failed: " + key_);
+            // 注册可能撞上"自己上一次启动留下的 key"（TTL 10s 未过期，token 已不同）。
+            // 直接退出会导致 CrashLoop；这里重试，等旧 key 过期后自然成功。
+            bool registered_ok = false;
+            for (int attempt = 0; attempt < 15; ++attempt)
+            {
+                if (renew()) { registered_ok = true; break; }
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+            }
+            if (!registered_ok) throw std::runtime_error("Backend Redis registration failed: " + key_);
             registered_ = true;
             std::cerr << "[Backend] registered " << key_ << "=" << address_ << " (TTL 10s, renewal 3s)\n";
             thread_ = std::thread([this] 
@@ -227,7 +240,7 @@ int main(int argc, char* argv[]) try
     // 停服时先用它摘掉服务发现，让网关停止转发（pre-stop 语义）
     std::function<void()> deregister_hook;
 
-    server.setBeforeIoShutdownCallback([&runtimeEngine, &config, &deregister_hook]() 
+    server.setBeforeIoShutdownCallback([&runtimeEngine, &config, &deregister_hook, task_store]() 
     {
         // 先摘流量：删租约 → 网关 2s 刷新后不再转发到本节点
         if (deregister_hook) deregister_hook();
@@ -245,13 +258,26 @@ int main(int argc, char* argv[]) try
             : runtime::RuntimeEngine::ShutdownMode::GRACEFUL;
 
         runtimeEngine.stop(mode, std::chrono::milliseconds(config.shutdown_deadline_ms));
+
+    // 停机时把落库侧统计打出来：写成功/失败、缓存命中情况。
+    // 这些计数平时不参与决策，只在收尾时用于观察——所以不在热路径上。
+    if (task_store)
+    {
+        std::cerr << "[Backend] taskstore stats: written=" << task_store->Written()
+                  << " failed_writes=" << task_store->FailedWrites()
+                  << " cache_hits=" << task_store->CacheHits()
+                  << " cache_misses=" << task_store->CacheMisses() << '\n';
+    }
     });
 
     server.setBusinessHandler([&runtimeEngine, task_store, &config](std::shared_ptr<Connection> conn, const std::any& message) 
     {
         try
         {
-            const auto request = std::any_cast<MyMessage>(message);
+            auto request = std::any_cast<MyMessage>(message);
+            uint64_t trace_id = 0;
+            // 去掉网关打的 "T<id>|" 前缀；后续业务逻辑看到的仍是原始 payload
+            (void)trace::Strip(request.payload_, trace_id);
             
             if (request.type_ == MyType::HEARTBEAT_REQ)
             {

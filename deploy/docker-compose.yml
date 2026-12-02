@@ -1,0 +1,74 @@
+# 本地一键起全栈：gateway + backend×2 + mysql + redis
+# 用法：docker compose -f deploy/docker-compose.yml up --build
+#
+# 面试点：
+#   - 配置外置：所有地址/密码走环境变量或 args，镜像里不写死
+#   - 依赖顺序：depends_on + healthcheck，避免 backend 先于 mysql 起来
+#   - 后端无状态：可以随便扩副本，gateway 通过 Redis 注册发现自动感知
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: agent_runtime
+      MYSQL_USER: agent
+      MYSQL_PASSWORD: agent123
+    ports: ["3306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uagent", "-pagent123"]
+      interval: 5s
+      retries: 20
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ../sql:/docker-entrypoint-initdb.d:ro   # 首次启动自动建表
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  backend1:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    command: >
+      --port=8001 --bind-host=backend1
+      --redis-host=redis --redis-port=6379
+      --mysql-host=mysql --mysql-port=3306
+      --mysql-user=agent --mysql-password=agent123 --mysql-db=agent_runtime
+      --query-secret=dev-secret
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  backend2:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    command: >
+      --port=8001 --bind-host=backend2
+      --redis-host=redis --redis-port=6379
+      --mysql-host=mysql --mysql-port=3306
+      --mysql-user=agent --mysql-password=agent123 --mysql-db=agent_runtime
+      --query-secret=dev-secret
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    command: >
+      --port=8080 --redis-host=redis --redis-port=6379
+      --static-backends=backend1:8001,backend2:8001
+    ports: ["8080:8080"]
+    depends_on: [backend1, backend2]
+
+volumes:
+  mysql_data:

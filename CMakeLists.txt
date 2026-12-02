@@ -161,6 +161,11 @@ target_link_libraries(test_hmac PRIVATE agentruntime_core)
 target_compile_options(test_hmac PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME hmac COMMAND test_hmac)
 
+# 一致性哈希环（多网关粘性路由）
+add_executable(test_consistent_hash tests/test_consistent_hash.cpp)
+target_link_libraries(test_consistent_hash PRIVATE agentruntime_core)
+add_test(NAME consistent_hash COMMAND test_consistent_hash)
+
 # ───── 测试断言必须存活 ─────
 # 这些测试大量使用 assert()。Release 构建下 CMake 会加 -DNDEBUG，断言被整体编译掉，
 # 测试变成"永远通过"。这里统一给测试目标去掉 NDEBUG。
@@ -175,6 +180,8 @@ foreach(test_target
     test_cancel_by_client_e2e
     test_stop_escalation
     test_protocol
-    test_hmac)
+    test_hmac
+    test_consistent_hash
+)
     target_compile_options(${test_target} PRIVATE -UNDEBUG)
 endforeach()

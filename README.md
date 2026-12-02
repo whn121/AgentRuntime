@@ -179,7 +179,7 @@ cmake --build build-tsan -j && ctest --test-dir build-tsan --output-on-failure
 > **TSan 在这台机器上必须先关掉 ASLR**：直接跑会有 11 个用例报
 > `FATAL: ThreadSanitizer: unexpected memory mapping 0x...`，这是新内核 ASLR 与 TSan
 > shadow 内存冲突，**不是数据竞争**。用 `setarch $(uname -m) -R ctest ...` 包一层即可，
-> 关掉 ASLR 后 12/12 全过、零 race 报告。
+> 关掉 ASLR 后 13/13 全过、零 race 报告。
 
 ## 运行
 
@@ -220,7 +220,7 @@ cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
 ```
 
-**结果**：12 个 CTest——Release 12/12、ASan+UBSan 12/12（实测）；TSan 需 `setarch -R` 单独跑（
+**结果**：13 个 CTest——Release 13/13、ASan+UBSan 13/13（实测）；TSan 需 `setarch -R` 单独跑（
 见上）；Release 0 error、0 warning。端到端链路与四个故障场景实测输出归档在 `results/`：
 
 - `e2e_success.txt` —— Gateway → Backend → RuntimeEngine → 假 Qwen → 客户端，`type=5` 正常返回；
@@ -329,7 +329,7 @@ ctest --test-dir build-asan --output-on-failure
 - **修复**：改成断言"守恒"——每个任务要么成功、要么被取消，不能丢、不能重复：
   `succeeded >= 1 && cancelled >= 1 && succeeded + cancelled == 6`。
 - **顺带说明**：这不是产品 bug。把断言换成打印后，`succeeded + cancelled` 恒为 6，
-  说明取消链路没有丢任务。修完 Release 12/12。
+  说明取消链路没有丢任务。修完 Release 13/13。
 
 ### 6. `read()` 返回值告警
 
@@ -340,7 +340,7 @@ ctest --test-dir build-asan --output-on-failure
 
 ### 7. TSan 已实跑
 
-- **结果**：`-DENABLE_TSAN=ON` 构建成功，`setarch $(uname -m) -R ctest` 下 12/12 通过，
+- **结果**：`-DENABLE_TSAN=ON` 构建成功，`setarch $(uname -m) -R ctest` 下 13/13 通过，
   **没有任何 data race 报告**。
 - **注意**：不关 ASLR 会有 11 个用例报 `unexpected memory mapping`，那是内核/Tsan 的
   环境问题，不要误判成代码有竞争。

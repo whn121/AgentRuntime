@@ -1,4 +1,5 @@
 #include "Common/Config.h"
+#include "Common/TraceId.h"
 #include "Logger/AsyncLogger.h"
 #include "DB/RedisPool.h"
 #include "Gateway/ServiceRegistry.h"
@@ -164,6 +165,7 @@ int main(int argc, char* argv[]) try
                 // 后端响应 -> 查表找原客户端
                 PendingRequest req;
                 bool found = false;
+                bool release_inflight = false;
                 uint32_t new_id = msg.id_;
 
                 {
@@ -177,10 +179,14 @@ int main(int argc, char* argv[]) try
                         if (msg.type_ != MyType::TASK_ACCEPTED)
                         {
                             state->pending.erase(it);
+                            release_inflight = true;   // 终态才归还"在途"
                         }
                         found = true;
                     }
                 }
+
+                // 锁外归还，避免和 backends_mutex 形成嵌套
+                if (release_inflight) state->release_backend(conn);
 
                 if (!found)
                 {
@@ -231,7 +237,9 @@ int main(int argc, char* argv[]) try
             }
 
             // 1.选一个后端轮询
-            auto backend = state->pick_backend();
+            // 优先按客户端粘性选；目标后端不可用时回退到 least-inflight
+            auto backend = state->pick_backend_for_client(conn->clientId());
+            if (!backend) backend = state->pick_backend();
             if (!backend)
             {
                 state->metrics.no_backend.fetch_add(1);
@@ -277,6 +285,9 @@ int main(int argc, char* argv[]) try
             LOG_INFO("[Gateway] forward: orig_id=" + std::to_string(original_id) + " -> new_id=" + std::to_string(new_id)
                         + " type=" + std::to_string(static_cast<int>(msg.type_)));
 
+            // 打 trace：网关是入口，trace_id 在这里生成，随 payload 透传到后端
+            const uint64_t trace_id = trace::MakeTraceId();
+            msg.payload_ = trace::Prefix(trace_id) + msg.payload_;
             backend->sendResponse(msg);
 
         }

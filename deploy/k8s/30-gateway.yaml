@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-gateway
+  namespace: agent-runtime
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: agent-gateway }
+  template:
+    metadata:
+      labels: { app: agent-gateway }
+    spec:
+      containers:
+        - name: gateway
+          image: agent-gateway:v1
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          args:
+            - --port=8080
+            - --redis-host=redis.agent-runtime.svc.cluster.local
+            - --redis-port=6379
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests: { cpu: "200m", memory: "128Mi" }
+            limits:   { cpu: "1",    memory: "512Mi" }
+---
+# 对外暴露：NodePort 方便 minikube 本地访问（生产用 LoadBalancer/Ingress）
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gateway
+  namespace: agent-runtime
+spec:
+  type: NodePort
+  selector: { app: agent-gateway }
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30080

@@ -1,0 +1,49 @@
+# HPA：按 CPU 扩缩容。minikube 需要先开 metrics-server：
+#   minikube addons enable metrics-server
+#
+# 面试点：为什么用 CPU 而不是 QPS？
+#   —— HPA 默认只认 CPU/内存这类资源指标；QPS 需要 custom metrics（Prometheus Adapter）。
+#   对一个 IO 密集的服务，CPU 可能不敏感，所以真实生产会用 QPS/队列长度做自定义指标，
+#   这里先用 CPU 做最小可行版本，并在文档里写明这个局限。
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agent-backend-hpa
+  namespace: agent-runtime
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agent-backend
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30     # 扩容别太敏感，避免抖动
+      policies: [{ type: Percent, value: 100, periodSeconds: 30 }]
+    scaleDown:
+      stabilizationWindowSeconds: 300    # 缩容保守，避免刚扩就缩
+      policies: [{ type: Percent, value: 50, periodSeconds: 60 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agent-gateway-hpa
+  namespace: agent-runtime
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agent-gateway
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
