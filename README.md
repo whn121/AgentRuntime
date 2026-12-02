@@ -50,6 +50,16 @@ C++17 实现的推理任务运行时：在 Reactor 网络底座上构建 Gateway
 **网关与运行时是新写的，网络底座是复用的。** 这个区分要在面试里主动说清楚，别把 Reactor 说成
 为这个项目从零写的。
 
+## 部署与路由
+
+- **客户端粘性路由**：网关按 `clientId` 做一致性哈希选后端（`include/Common/ConsistentHash.h`），
+  后端集合变化时重建哈希环；移除一个节点仅迁移约 **1/3** 客户端（实测 63/200）。
+  目标后端不可用时回退 least-inflight。
+- **容器化**：`deploy/` 下有 gateway / backend 的 Dockerfile 与 compose；
+  `deploy/k8s/` 是 Deployment / Service / 探针 / HPA 清单，本地用 k3d 跑过**三副本 7/7 Running**。
+- **真实踩过的坑**：sandbox 镜像拉不到、多副本注册 key 冲突、liveness 误杀启动中的容器、
+  owner key 共享。现象 / 根因 / 修法见 [docs/k8s_deploy_log.md](docs/k8s_deploy_log.md)。
+
 ## 核心特性
 
 - **网络层**：Reactor + epoll + eventfd + timerfd，IO/Worker 两级线程池，主 EventLoop 负责 accept，多个子 EventLoop 各自绑定线程，`runInLoop` 保证跨线程投递时的线程归属。
