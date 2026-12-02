@@ -8,6 +8,7 @@
 #include "Protocol/MyProtocol.h"
 #include "Reactor/Channel.h"
 #include "Server/Server.h"
+#include "Runtime/AgentLoop.h"
 #include "Runtime/RuntimeEngine.h"
 #include "Logger/AsyncLogger.h"
 #include "Runtime/LlamaClient.h"
@@ -205,11 +206,23 @@ int main(int argc, char* argv[]) try
         }
     }
 
-    auto llamaClient = std::make_shared<runtime::LlamaClient>();
+    // LLM 服务地址：默认指向本机推理服务；配置后以 "agent:" 开头的任务走工具循环。
+    auto llamaClient = std::make_shared<runtime::LlamaClient>(config.llm_endpoint);
+    std::cerr << "[Backend] llm endpoint: " << config.llm_endpoint << "\n";
 
     runtime::RuntimeEngine runtimeEngine([llamaClient]
         (const std::string& input, const runtime::CancellationToken& token) -> std::string
     {
+        // agent: 前缀 -> 工具循环；否则维持原样（单次补全）
+        static const std::string kPrefix = "agent:";
+        if (input.rfind(kPrefix, 0) == 0)
+        {
+            const std::string question = input.substr(kPrefix.size());
+            std::string answer = runtime::RunAgentLoop(*llamaClient, question, token);
+            if (answer.empty() && token.cancelled()) return std::string();   // 被取消
+            if (answer.empty()) throw std::runtime_error("AGENT_LOOP_NO_ANSWER");
+            return answer;
+        }
         return llamaClient->complete(input, token);
     },
     static_cast<std::size_t>(config.engine_workers),   // --engine-workers，压测时用来定位瓶颈

@@ -58,6 +58,18 @@ C++17 实现的推理任务运行时：在 Reactor 网络底座上构建 Gateway
 - **真实踩过的坑**：sandbox 镜像拉不到、多副本注册 key 冲突、liveness 误杀启动中的容器、
   owner key 共享。现象 / 根因 / 修法见 [docs/k8s_deploy_log.md](docs/k8s_deploy_log.md)。
 
+## 跨服务：执行 Agent 任务
+
+`input` 以 `agent:` 开头时，后端跑工具循环（最多 3 轮），通过 HTTP 调用推理服务
+（默认 `127.0.0.1:18081/v1/chat/completions`，可用 `--llm-endpoint` 覆盖）。
+
+```bash
+./build/AgentRuntimeBackend --port=9001 --llm-endpoint="http://127.0.0.1:18081/v1/chat/completions"
+```
+
+实测：`agent:24 层 2 头 64 维 fp16 每 token 多少字节` → `12288 B/token`。
+细节见 [docs/agent_integration.md](docs/agent_integration.md)。
+
 ## 核心特性
 
 - **网络层**：Reactor + epoll + eventfd + timerfd，IO/Worker 两级线程池，主 EventLoop 负责 accept，多个子 EventLoop 各自绑定线程，`runInLoop` 保证跨线程投递时的线程归属。

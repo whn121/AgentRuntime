@@ -61,6 +61,9 @@ struct Config
     // 启用后：提交返回 token，查询必须带 token，防止"知道 request_id 就能查别人结果"。
     std::string query_secret;
 
+    // LLM 服务地址（OpenAI 兼容）。配置后，以 "agent:" 开头的任务会走工具循环。
+    std::string llm_endpoint = "http://127.0.0.1:18081/v1/chat/completions";
+
     // 提交前去重：同一 request_id 只受理一次（一次 INSERT 占位，业务线程完成）
     bool db_dedup = false;
 

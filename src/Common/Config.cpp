@@ -36,6 +36,7 @@ void Config::parseArgs(int argc, char* argv[])
         {"mysql-password", required_argument, 0, 'W'},
         {"mysql-db", required_argument, 0, 'N'},
         {"query-secret", required_argument, 0, 'K'},
+        {"llm-endpoint", required_argument, 0, 'e'},
         {"db-dedup", no_argument, 0, 'J'},
         {"deregister-wait-ms", required_argument, 0, 'I'},
         {"max-connections", required_argument, 0, 'X'},
@@ -61,7 +62,7 @@ void Config::parseArgs(int argc, char* argv[])
     optind = 1;
     int opt;
     // 循环解析参数，直到返回 -1
-    while ((opt = getopt_long(argc, argv, "p:i:w:E:B:L:G:T:S:D:b:r:R:H:P:U:W:N:K:J:I:X:Y:Z:V:h", long_options, nullptr)) != -1)
+    while ((opt = getopt_long(argc, argv, "p:i:w:E:B:L:G:T:S:D:b:r:R:H:P:U:W:N:K:J:I:X:Y:Z:V:e:h", long_options, nullptr)) != -1)
     {
         switch (opt) 
         {
@@ -88,6 +89,7 @@ void Config::parseArgs(int argc, char* argv[])
             case 'W': mysql_password = optarg; break;
             case 'N': mysql_db = optarg; break;
             case 'K': query_secret = optarg; break;
+            case 'e': llm_endpoint = optarg; break;
             case 'J': db_dedup = true; break;
             case 'I': deregister_wait_ms = std::max(0, std::atoi(optarg)); break;
             case 'X': max_connections = std::max(0, std::atoi(optarg)); break;
