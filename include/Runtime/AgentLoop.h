@@ -34,9 +34,29 @@ namespace runtime
         {
             if (name == "calc_kv_bytes")
             {
-                const long long layers = PickNumber(args, "层", 24);
-                const long long heads = PickNumber(args, "头", 2);
-                const long long dim = PickNumber(args, "维", 64);
+                // 优先按"X 层 / X 头 / X 维"取；拿不到再按顺序取 4 个数字（模型常给纯数字）
+                long long layers = PickNumber(args, "层", -1);
+                long long heads = PickNumber(args, "头", -1);
+                long long dim = PickNumber(args, "维", -1);
+                if (layers < 0 || heads < 0 || dim < 0)
+                {
+                    std::vector<long long> nums;
+                    long long cur = 0; bool has = false;
+                    for (char c : args)
+                    {
+                        if (c >= '0' && c <= '9') { cur = cur * 10 + (c - '0'); has = true; }
+                        else if (has) { nums.push_back(cur); cur = 0; has = false; }
+                    }
+                    if (has) nums.push_back(cur);
+                    if (nums.size() >= 3)
+                    {
+                        layers = nums[0]; heads = nums[1]; dim = nums[2];
+                    }
+                    else
+                    {
+                        layers = 24; heads = 2; dim = 64;
+                    }
+                }
                 const long long bytes = (args.find("q8") != std::string::npos) ? 1 : 2;
                 const long long v = 2 * layers * heads * dim * bytes;
                 return {true, std::to_string(v) + " B/token"};

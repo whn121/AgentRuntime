@@ -58,6 +58,22 @@ C++17 实现的推理任务运行时：在 Reactor 网络底座上构建 Gateway
 - **真实踩过的坑**：sandbox 镜像拉不到、多副本注册 key 冲突、liveness 误杀启动中的容器、
   owner key 共享。现象 / 根因 / 修法见 [docs/k8s_deploy_log.md](docs/k8s_deploy_log.md)。
 
+## 一键启动（两个项目 + 完整链路）
+
+```bash
+./scripts/start_all.sh          # 起 Redis / 推理服务 / backend / gateway，并自测
+./scripts/start_all.sh --stop   # 全部停止
+```
+
+需要 `~/AgentInferKV2` 已构建（脚本会自动构建缺失的部分）。
+端口被占用时可覆盖：
+
+```bash
+KV_PORT=18091 BE_PORT=19001 GW_PORT=18085 ./scripts/start_all.sh
+```
+
+自测输出：`agent:24 层 2 头 64 维 fp16 每 token 多少字节` → `12288 B/token`。
+
 ## 跨服务：执行 Agent 任务
 
 `input` 以 `agent:` 开头时，后端跑工具循环（最多 3 轮），通过 HTTP 调用推理服务
